@@ -13,7 +13,8 @@ Pergunta de pesquisa: O que um classificador de nível de torra aprende a partir
 | 2 · Testes de atalho (fundo, forma, pares) | `src/shortcuts.py` | pronto |
 | 3 · Extração com backbones (4 versões da imagem) | `src/deep_features.py` | pronto |
 | 3b · Checagem de grão fotografado mais de uma vez | `src/same_bean.py` | pronto |
-| 4–5 · Classificação e fusão | — | a fazer |
+| 4 · Classificação (LR, kNN, RF, ordinal) em 3 protocolos | `src/classify.py` | pronto |
+| 5 · Fusão (precoce e tardia) | `src/fusion.py` | pronto |
 | 6 · Aumento e robustez | — | a fazer |
 | 7 · Métricas e estatística | — | a fazer |
 | 8 · t-SNE e Grad-CAM | — | a fazer |
@@ -62,16 +63,19 @@ python -m src.preprocess
 python -m src.shortcuts
 python -m src.deep_features
 python -m src.same_bean
+python -m src.classify
+python -m src.fusion
 ```
 
-Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam.
+Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo.
 
 ## O que cada etapa gera
 
 ### 0 · `outputs/audit/`
 - `report.json`: números da auditoria (cópias exatas, teste com cópia no treino, quase-duplicatas, menor RMSE entre imagens distintas). **Vão para o artigo.**
 - `unique.csv`: uma linha por imagem única. **É a base de todas as etapas seguintes.**
-- `folds.json`: 15 splits (3 repetições × 5 folds, `StratifiedGroupKFold`). Os índices apontam para linhas de `unique.csv`.
+- `folds.json`: 15 splits (3 repetições × 5 folds, `StratifiedGroupKFold`). Os índices apontam para linhas de `unique.csv`. Cópias, quase-duplicatas e o mesmo grão ficam sempre do mesmo lado.
+- `folds_sem_mesmo_grao.json`: os mesmos 15 splits, sem agrupar o mesmo grão (só cópias e quase-duplicatas). Usado na etapa 4 para medir o vazamento.
 - `files.csv`: todas as imagens, com md5 e grupo.
 - `near_dups.png`: pares quase-duplicados, se houver, para conferir a olho.
 - `closest_pairs.png`: os pares de imagens **distintas** mais parecidos. Mostram a margem entre "cópia" e "outro grão".
@@ -144,6 +148,50 @@ Saídas:
 - `resumo.json`: limiar, contagens e número de pares para limiares mais rígidos (sensibilidade). **Vai para o artigo.**
 
 No dataset completo, os 5.376 pares de classes diferentes verificados deram no máximo 6 ligações.
+
+### 4 · `outputs/classify/`
+Classificadores (sempre com `StandardScaler` ajustado só no treino de cada split):
+
+| Classificador | Como decide | Hiperparâmetros |
+|---|---|---|
+| `lr` (regressão logística) | fronteiras retas entre as classes | `C` ∈ {0,01; 0,1; 1; 10}, por CV interna |
+| `knn` | voto dos *k* vizinhos mais parecidos do treino | *k* ∈ {1, 3, 5, 9, 15} e distância euclidiana ou cosseno, por CV interna |
+| `rf` (Random Forest) | 300 árvores de decisão votando | fixos (`max_features="sqrt"`): é robusto aos hiperparâmetros |
+| `ordinal` (logit cumulativo, `src/ordinal.py`) | um eixo de "quão torrado" cortado em 3 limiares ordenados | PCA para até 50 dimensões; penalidade `alpha` ∈ {0,1; 1; 10; 100}, por CV interna |
+
+A CV interna usa 3 folds **dentro do treino** de cada split, com os mesmos grupos do protocolo, e escolhe pelo F1-macro. O teste nunca é usado para escolher nada.
+
+Protocolos:
+
+| Protocolo | Splits | Para quê |
+|---|---|---|
+| `principal` | `folds.json` (15) | o resultado do artigo |
+| `sem_mesmo_grao` | `folds_sem_mesmo_grao.json` (15) | comparado ao principal, mede o vazamento pelo mesmo grão |
+| `oficial` | split do Kaggle (`train/` × `test/`, 1) | mostra o número inflado da literatura (o teste é cópia do treino) |
+
+Métricas: acurácia, F1-macro, MAE ordinal (erro médio em níveis de torra) e QWK (kappa ponderado quadrático).
+
+Saídas por protocolo (`outputs/classify/<protocolo>/`):
+- `partes/<features>__<classificador>.npz`: predições e probabilidades de cada imagem de teste (cache: combinações prontas são puladas; `--overwrite` refaz).
+- `metricas_por_split.csv`: uma linha por split, para os testes estatísticos.
+- `resumo.csv`: média ± desvio de cada combinação. **Vai para o artigo.**
+
+E `outputs/classify/vazamento.csv`: F1 de cada combinação nos 3 protocolos, com as diferenças `vazamento_mesmo_grao` (sem_mesmo_grao − principal) e `inflacao_split_oficial` (oficial − principal).
+
+### 5 · `outputs/fusion/<versão>/`
+Fusão no protocolo principal, só com regressão logística (o melhor classificador da etapa 4) e com a versão `sem_fundo` da imagem (padrão; `--versao` muda). As features de cor são as calculadas só nos pixels do grão.
+
+| Modelo | O que faz |
+|---|---|
+| `individual/<bloco>` | LR em um bloco sozinho: cor, ResNet50, ConvNeXt-T ou DINOv2-S |
+| `precoce/cor+<backbone>`, `precoce/cor+todos` | junta os **números** antes de classificar: cada bloco é padronizado, os blocos deep são reduzidos por PCA a 50 dimensões (para não abafar as 16 features de cor) e tudo é concatenado |
+| `tardia/votacao` | junta as **respostas**: média das probabilidades das 4 LRs individuais |
+| `tardia/stacking` | junta as respostas com um "juiz" (outra LR) treinado em probabilidades *out-of-fold*: cada imagem de treino recebe a probabilidade de um modelo que não a viu |
+
+O `C` de cada LR é escolhido por CV interna de 3 folds dentro do treino, com os mesmos grupos dos folds.
+
+- `resumo.csv`: média ± desvio de cada modelo, diferença de F1 para o melhor individual e p-valor do teste de Wilcoxon pareado (15 splits). **Vai para o artigo.**
+- `metricas_por_split.csv` e `partes/`: resultados por split e predições.
 
 ## Resultados até a etapa 2 (dataset completo)
 

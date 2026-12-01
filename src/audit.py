@@ -4,7 +4,11 @@ Entrada : raiz do projeto (<split>/<classe>/*.png, ex.: train/Dark/*.png)
 Saídas  : outputs/audit/
             files.csv        todas as imagens, com md5 e grupo
             unique.csv       uma linha por imagem única (é a base do resto do pipeline)
-            folds.json       15 splits (3 repetições x 5 folds) com índices de unique.csv
+            folds.json       15 splits (3 repetições x 5 folds) com índices de unique.csv;
+                             cópias, quase-duplicatas e mesmo grão sempre do mesmo lado
+            folds_sem_mesmo_grao.json
+                             os mesmos 15 splits, mas sem agrupar o mesmo grão (só
+                             cópias e quase-duplicatas): usado para medir o vazamento
             report.json      números da auditoria (vão para o artigo)
             near_dups.png         pares quase-duplicados (se houver), para conferir a olho
             closest_pairs.png     pares de imagens distintas mais parecidas (margem do limiar)
@@ -126,6 +130,9 @@ def main():
             near_pairs.append((round(float(dist[i, j]), 2), int(i), int(j)))
     near_pairs.sort()
 
+    # grupos só de fotos (cópias + quase-duplicatas), antes de juntar o mesmo grão
+    df["group_foto"] = [uf.find(i) for i in range(len(df))]
+
     # 3b) mesmo grão em fotos diferentes (detectado por src.same_bean) ---------
     n_same_bean = 0
     if args.same_bean.exists():
@@ -155,17 +162,24 @@ def main():
               .drop_duplicates("md5", keep="first")
               .sort_values(["y", "path"])
               .reset_index(drop=True))
-    uniq = uniq[["path", "label", "y", "split", "md5", "group"]]
-    # grupos com mais de uma imagem única = quase-duplicatas mantidas juntas
+    uniq = uniq[["path", "label", "y", "split", "md5", "group", "group_foto"]]
+    # group: cópias + quase-duplicatas + mesmo grão | group_foto: sem o mesmo grão
     uniq["group"] = pd.factorize(uniq.group)[0]
+    uniq["group_foto"] = pd.factorize(uniq.group_foto)[0]
 
-    # 5) folds: estratificados por classe, quase-duplicatas no mesmo lado --
-    folds = []
+    # 5) folds: estratificados por classe, grupos sempre do mesmo lado -------
     n_splits = min(args.folds, int(uniq.y.value_counts().min()))
-    for rep in range(args.reps):
-        sgkf = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=rep)
-        for k, (tr, te) in enumerate(sgkf.split(uniq, uniq.y, uniq.group)):
-            folds.append({"rep": rep, "fold": k, "train": tr.tolist(), "test": te.tolist()})
+
+    def make_folds(groups):
+        out_folds = []
+        for rep in range(args.reps):
+            sgkf = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=rep)
+            for k, (tr, te) in enumerate(sgkf.split(uniq, uniq.y, groups)):
+                out_folds.append({"rep": rep, "fold": k, "train": tr.tolist(), "test": te.tolist()})
+        return out_folds
+
+    folds = make_folds(uniq.group)
+    folds_sem_mesmo_grao = make_folds(uniq.group_foto)
 
     # 6) relatório ----------------------------------------------------------
     report = {
@@ -189,6 +203,7 @@ def main():
     df.drop(columns="split_rank").to_csv(out / "files.csv", index=False)
     uniq.to_csv(out / "unique.csv", index=False)
     save_json(folds, out / "folds.json")
+    save_json(folds_sem_mesmo_grao, out / "folds_sem_mesmo_grao.json")
     save_json(report, out / "report.json")
 
     print(f"[auditoria] md5 distintos: {n_md5} de {len(df)} "
