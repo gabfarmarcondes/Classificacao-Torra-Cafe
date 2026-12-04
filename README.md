@@ -16,7 +16,7 @@ Pergunta de pesquisa: O que um classificador de nível de torra aprende a partir
 | 4 · Classificação (LR, kNN, RF, ordinal) em 3 protocolos | `src/classify.py` | pronto |
 | 5 · Fusão (precoce e tardia) | `src/fusion.py` | pronto |
 | 6 · Robustez à iluminação e aumento de dados | `src/robustness.py` | pronto |
-| 7 · Métricas e estatística | — | a fazer |
+| 7 · Tabelas do artigo e testes estatísticos | `src/tables.py` | pronto |
 | 8 · t-SNE e interpretação (Grad-CAM, importância da cor) | `src/tsne.py`, `src/xai.py` | pronto |
 
 ## Estrutura
@@ -68,9 +68,10 @@ python -m src.fusion
 python -m src.robustness
 python -m src.tsne
 python -m src.xai
+python -m src.tables
 ```
 
-Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo.
+Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo. O `tables` (etapa 7) vem por último porque lê os resultados de todas as outras, inclusive da 8.
 
 ## O que cada etapa gera
 
@@ -220,6 +221,27 @@ Modelos: LR em cada bloco (cor, ResNet50, ConvNeXt-T, DINOv2-S) e a votação.
 - `robustez_modelos.png`: F1 × intensidade, um painel por perturbação (condição `base`).
 - `robustez_mitigacao.png`: votação nas 3 condições.
 - `features/`: cache das features perturbadas (a avaliação pode ser refeita com `--overwrite` sem recalcular as features).
+
+### 7 · `outputs/tables/`
+Não treina nada: lê os resultados das outras etapas e monta as tabelas do artigo.
+
+- `tab_*.tex`: tabelas em LaTeX, com vírgula decimal, prontas para colar no artigo. `tab_*.csv`: os mesmos valores, em número.
+
+| Tabela | O que mostra |
+|---|---|
+| `tab_classificacao` | F1-macro de cada extrator com cada classificador (sem fundo) |
+| `tab_fundo` | original × sem fundo × só fundo (LR), com teste, e o só fundo no split oficial |
+| `tab_fusao` | modelos individuais e fusões, com MAE, QWK e teste contra o melhor individual |
+| `tab_robustez` | pior caso de cada perturbação nas 3 condições de treino |
+| `tab_gradcam` | energia fora do grão e pico no grão por backbone e versão |
+| `tab_metricas` | as 4 métricas lado a lado e a distância média do erro |
+
+- `testes.csv`: todas as comparações estatísticas.
+- `numeros.md`: os números citados no texto (auditoria, atalhos, protocolo, testes, t-SNE, importância da cor), com o arquivo de origem de cada um.
+
+**Teste estatístico.** Os 15 splits repetem imagens de treino entre si, então não são 15 experimentos independentes. O Wilcoxon (usado nas etapas 5 e 6) trata como se fossem e dá p pequenos demais. Aqui o teste principal é o t pareado com variância corrigida para validação cruzada repetida (Nadeau e Bengio, 2003; Bouckaert e Frank, 2004): a variância das diferenças é multiplicada por (1/15 + n_teste/n_treino) em vez de 1/15. Dentro de cada família de comparações, os p são ajustados por Holm. O Wilcoxon fica em `testes.csv` como referência.
+
+**Distância média do erro** = MAE / (1 − acurácia): quando o modelo erra, por quantos níveis de torra erra, em média. Vale 1 se todo erro for para o nível vizinho.
 
 ### 8 · `outputs/tsne/` e `outputs/xai/`
 **t-SNE** (`src/tsne.py`): cada imagem vira um ponto num plano, e imagens que o extrator acha parecidas ficam perto. O t-SNE não usa os rótulos; as cores (nível de torra) são pintadas depois. Antes, cada espaço é padronizado e reduzido por PCA a 50 dimensões (se tiver mais).
