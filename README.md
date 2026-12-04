@@ -70,13 +70,14 @@ python -m src.robustness
 python -m src.tsne
 python -m src.xai
 python -m src.tables
+python -m src.figures
 ```
 
-Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo. O `tables` (etapa 7) vem por último porque lê os resultados de todas as outras, inclusive da 8.
+Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo. O `tables` (etapa 7) e o `figures` vêm por último porque leem os resultados de todas as outras, inclusive da 8.
 
 ## Artigo
 
-A pasta `artigo/` tem o artigo no modelo do evento (ACM sigconf, 6 páginas com referências). Cada seção traz, em cinza (`\plano{...}`), o que escrever, os números a citar e o tamanho que cabe nas 6 páginas. As tabelas em `artigo/tabelas/` são cópias de `outputs/tables/`: se os resultados mudarem, rode `python -m src.tables` e copie de novo.
+A pasta `artigo/` tem o artigo no modelo do evento (ACM sigconf, 6 páginas com referências). Cada seção traz, em cinza (`\plano{...}`), o que escrever, os números a citar e o tamanho que cabe nas 6 páginas. As tabelas em `artigo/tabelas/` são cópias de `outputs/tables/`: se os resultados mudarem, rode `python -m src.tables` e copie de novo. As figuras (`versoes.pdf`, `robustez.pdf`, `tsne.pdf`) são geradas direto em `artigo/figuras/` por `python -m src.figures`, já no tamanho da página, sem título dentro da imagem e em PDF vetorial.
 
 ```bash
 cd artigo
