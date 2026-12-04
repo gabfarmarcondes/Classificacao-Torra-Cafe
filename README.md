@@ -15,7 +15,7 @@ Pergunta de pesquisa: O que um classificador de nível de torra aprende a partir
 | 3b · Checagem de grão fotografado mais de uma vez | `src/same_bean.py` | pronto |
 | 4 · Classificação (LR, kNN, RF, ordinal) em 3 protocolos | `src/classify.py` | pronto |
 | 5 · Fusão (precoce e tardia) | `src/fusion.py` | pronto |
-| 6 · Aumento e robustez | — | a fazer |
+| 6 · Robustez à iluminação e aumento de dados | `src/robustness.py` | pronto |
 | 7 · Métricas e estatística | — | a fazer |
 | 8 · t-SNE e Grad-CAM | — | a fazer |
 
@@ -65,6 +65,7 @@ python -m src.deep_features
 python -m src.same_bean
 python -m src.classify
 python -m src.fusion
+python -m src.robustness
 ```
 
 Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo.
@@ -192,6 +193,31 @@ O `C` de cada LR é escolhido por CV interna de 3 folds dentro do treino, com os
 
 - `resumo.csv`: média ± desvio de cada modelo, diferença de F1 para o melhor individual e p-valor do teste de Wilcoxon pareado (15 splits). **Vai para o artigo.**
 - `metricas_por_split.csv` e `partes/`: resultados por split e predições.
+
+### 6 · `outputs/robustness/`
+Pergunta: o modelo continua funcionando com outra exposição, outra temperatura de cor ou outro contraste (outra câmera, outra luz)? Treina com imagens **limpas** e testa com as imagens de teste **perturbadas**, nos 15 splits do protocolo principal, com regressão logística na versão sem fundo. A mesma máscara do grão é usada em todas as perturbações.
+
+| Perturbação | O que faz | Níveis |
+|---|---|---|
+| Exposição | multiplica R, G e B pelo mesmo fator | 0,6 / 0,8 / 1,2 / 1,4 |
+| Temperatura de cor | R × (1 + t) e B × (1 − t) | −0,2 / −0,1 (mais fria) / +0,1 / +0,2 (mais quente) |
+| Gama | 255 × (x/255)^γ | 0,6 / 0,8 (tons médios mais claros) / 1,25 / 1,6 (mais escuros) |
+
+Condições de treino:
+
+| Condição | O que muda |
+|---|---|
+| `base` | treina nas imagens limpas |
+| `normalizacao` | treino e teste passam pela normalização pelo fundo (etapa 1) depois da perturbação. Ela é, por construção, invariante a ganhos por canal (exposição e temperatura), exceto onde a imagem satura; a gama não é um ganho, então testa a normalização fora do que ela corrige |
+| `aumento` | treina nas imagens limpas + 2 cópias de cada imagem de treino com exposição, temperatura e gama sorteadas (aumento fotométrico); as cópias ficam no mesmo grupo da original na CV interna |
+
+Modelos: LR em cada bloco (cor, ResNet50, ConvNeXt-T, DINOv2-S) e a votação.
+
+- `resumo.csv`: média ± desvio por condição, modelo e perturbação; `metricas_por_split.csv`: por split.
+- `pior_caso.csv`: F1 com a imagem limpa e no pior nível de cada perturbação. **Vai para o artigo.**
+- `robustez_modelos.png`: F1 × intensidade, um painel por perturbação (condição `base`).
+- `robustez_mitigacao.png`: votação nas 3 condições.
+- `features/`: cache das features perturbadas (a avaliação pode ser refeita com `--overwrite` sem recalcular as features).
 
 ## Resultados até a etapa 2 (dataset completo)
 
