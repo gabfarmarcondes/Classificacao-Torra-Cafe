@@ -26,6 +26,7 @@ O código e o dataset ficam na mesma pasta:
 ```
 coffe-bean-dataset/
 ├── src/              código do pipeline (audit, preprocess, shortcuts, ...)
+├── artigo/           artigo no modelo do COTB 2027 (LaTeX, figuras e tabelas)
 ├── meta/             anotações manuais versionadas (pares do mesmo grão)
 ├── train/            Green/ Light/ Medium/ Dark/  (300 imagens cada)  * não versionado
 ├── test/             Green/ Light/ Medium/ Dark/  (100 imagens cada)  * não versionado
@@ -72,6 +73,17 @@ python -m src.tables
 ```
 
 Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo. O `tables` (etapa 7) vem por último porque lê os resultados de todas as outras, inclusive da 8.
+
+## Artigo
+
+A pasta `artigo/` tem o artigo no modelo do evento (ACM sigconf, 6 páginas com referências). Cada seção traz, em cinza (`\plano{...}`), o que escrever, os números a citar e o tamanho que cabe nas 6 páginas. As tabelas em `artigo/tabelas/` são cópias de `outputs/tables/`: se os resultados mudarem, rode `python -m src.tables` e copie de novo.
+
+```bash
+cd artigo
+pdflatex artigo && bibtex artigo && pdflatex artigo && pdflatex artigo
+```
+
+No Overleaf, basta enviar a pasta `artigo/` inteira.
 
 ## O que cada etapa gera
 

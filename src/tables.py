@@ -96,7 +96,7 @@ class Tests:
 # ------------------------------------------------------------ formatação
 def num(x, d=1) -> str:
     if x is None or (isinstance(x, float) and np.isnan(x)):
-        return "—"
+        return "---"
     s = f"{x:.{d}f}".replace(".", ",")
     return s.replace("-", "$-$") if s.startswith("-") else s
 
@@ -106,13 +106,13 @@ def signed(x, d=1) -> str:
 
 
 def pm(m, s, d=1) -> str:
-    return f"{num(m, d)} $\\pm$ {num(s, d)}"
+    return f"{num(m, d)}\\,{{\\scriptsize$\\pm${num(s, d)}}}"
 
 
 def pval(p) -> str:
     if p is None or np.isnan(p):
-        return "—"
-    return "$<$ 0,001" if p < 0.001 else num(p, 3)
+        return "---"
+    return "$<$0,001" if p < 0.001 else num(p, 3)
 
 
 def bold(s: str) -> str:
@@ -120,17 +120,19 @@ def bold(s: str) -> str:
 
 
 def tex_table(path: Path, caption: str, label: str, colspec: str, header: list[str] | str,
-              rows: list[list[str]], groups: list[int] | None = None):
-    """Tabela LaTeX simples (só \\hline, funciona em qualquer modelo). header: lista de colunas ou LaTeX
-    pronto; groups: linhas antes das quais vai um \\hline."""
+              rows: list[list[str]], groups: list[int] | None = None, wide: bool = False):
+    """Tabela no padrão do modelo do evento (booktabs, legenda acima). header: lista de colunas ou LaTeX
+    pronto; groups: linhas antes das quais vai um \\midrule; wide: ocupa as duas colunas (table*)."""
+    env = "table*" if wide else "table"
     head = header if isinstance(header, str) else " & ".join(header) + " \\\\"
-    lines = ["\\begin{table}[ht]", "\\centering", f"\\caption{{{caption}}}", f"\\label{{{label}}}",
-             "\\small", f"\\begin{{tabular}}{{{colspec}}}", "\\hline", head, "\\hline"]
+    lines = [f"\\begin{{{env}}}[t]", f"  \\caption{{{caption}}}", f"  \\label{{{label}}}", "  \\centering",
+             "  \\small", "  \\setlength{\\tabcolsep}{4pt}",        # cabe na largura de uma coluna
+             f"  \\begin{{tabular}}{{{colspec}}}", "    \\toprule", "    " + head, "    \\midrule"]
     for i, r in enumerate(rows):
         if groups and i in groups:
-            lines.append("\\hline")
-        lines.append(" & ".join(r) + " \\\\")
-    lines += ["\\hline", "\\end{tabular}", "\\end{table}", ""]
+            lines.append("    \\midrule")
+        lines.append("    " + " & ".join(r) + " \\\\")
+    lines += ["    \\bottomrule", "  \\end{tabular}", f"\\end{{{env}}}", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -143,6 +145,10 @@ def per_split(df: pd.DataFrame, **filt) -> pd.Series:
 
 
 # ------------------------------------------------------------ tabelas
+SHORT = {"cor": "Cor (16 atrib.)", "resnet50": "ResNet50", "convnext_tiny": "ConvNeXt-T",
+         "dinov2_small": "DINOv2-S", "votacao": "Votação"}
+
+
 def tab_classificacao(tdir, cls):
     rows, csv = [], []
     for e in EXTRACTORS:
@@ -151,61 +157,59 @@ def tab_classificacao(tdir, cls):
         vals = {c: (100 * r.loc[c, "f1_macro_media"], 100 * r.loc[c, "f1_macro_desvio"]) for c in CLFS}
         best = max(vals, key=lambda c: vals[c][0])
         cells = [bold(pm(*vals[c])) if c == best else pm(*vals[c]) for c in CLFS]
-        rows.append([NAMES[e] + (" (16 atributos)" if e == "cor" else "")] + cells)
+        rows.append([SHORT[e]] + cells)
         csv.append({"extrator": e, "features": feat,
                     **{f"{c}_media": vals[c][0] for c in CLFS}, **{f"{c}_desvio": vals[c][1] for c in CLFS}})
     pd.DataFrame(csv).to_csv(tdir / "tab_classificacao.csv", index=False)
     tex_table(tdir / "tab_classificacao.tex",
-              "F1-macro (\\%) por extrator e classificador: média $\\pm$ desvio nos 15 splits do protocolo "
-              "principal, grão sem fundo. Em negrito, o melhor classificador de cada extrator.",
+              "F1-macro (\\%) por extrator e classificador, grão sem fundo: média e desvio nos 15 splits "
+              "do protocolo principal. Em negrito, o melhor classificador de cada extrator.",
               "tab:classificacao", "lcccc", ["Extrator"] + list(CLFS.values()), rows)
 
 
-def tab_fundo(out, tdir, cls, ofc, short, T):
-    rows, csv = [], []
+def tab_fundo(tdir, cls, ofc, short, T):
+    rows, csv, ps = [], [], []
     cor = cls[(cls.features == "cor/original") & (cls.classificador == "lr")].iloc[0]
     fundo = short[(short.teste == "so_fundo") & (short.features == "fundo_original")].iloc[0]
-    rows.append(["Atributos manuais", "—", num(100 * cor.f1_macro_media), "—", "—",
-                 num(100 * fundo.f1_media), "—"])
+    rows.append(["Manuais", "---", num(100 * cor.f1_macro_media), num(100 * fundo.f1_media), "---"])
     csv.append({"extrator": "manual", "sem_fundo": 100 * cor.f1_macro_media, "so_fundo": 100 * fundo.f1_media})
     for e in EXTRACTORS[1:]:
         get = lambda df, v: df[(df.features == f"{e}/{v}") & (df.classificador == "lr")].iloc[0].f1_macro_media  # noqa: E731
         o, s, f, fo = (100 * get(cls, "original"), 100 * get(cls, "sem_fundo"),
                        100 * get(cls, "so_fundo"), 100 * get(ofc, "so_fundo"))
         t = T.get(T.table_, "fundo", f"{e}/sem_fundo", f"{e}/original")
-        rows.append([NAMES[e], num(o), num(s), signed(s - o), pval(t.p_holm), num(f), num(fo)])
+        ps.append(t.p_holm)
+        rows.append([NAMES[e], num(o), num(s), num(f), num(fo)])
         csv.append({"extrator": e, "original": o, "sem_fundo": s, "delta": s - o, "p_holm": t.p_holm,
                     "so_fundo": f, "so_fundo_split_oficial": fo})
     pd.DataFrame(csv).to_csv(tdir / "tab_fundo.csv", index=False)
     tex_table(tdir / "tab_fundo.tex",
-              "F1-macro (\\%) da regressão logística em cada versão da imagem. $\\Delta$: sem fundo menos "
-              "original, com p do teste t corrigido (Holm). Atributos manuais: cor do grão (sem fundo) e cor "
-              "do papel (só fundo). Última coluna: o mesmo modelo avaliado no split oficial do dataset, cujo "
-              "teste é composto de cópias do treino.",
-              "tab:fundo", "lcccccc",
-              ["Extrator", "Original", "Sem fundo", "$\\Delta$", "p", "Só fundo", "Só fundo (split oficial)"], rows)
+              "F1-macro (\\%) da regressão logística em cada versão da imagem, no protocolo principal. "
+              "Nenhuma diferença entre original e sem fundo é significativa "
+              f"($p \\geq$ {num(min(ps), 2)}, teste $t$ corrigido com Holm). Manuais: cor do grão (sem fundo) "
+              "e cor do papel (só fundo). Oficial: só fundo avaliado no split oficial do conjunto, "
+              "cujo teste é formado por cópias do treino.",
+              "tab:fundo", "lcccc", ["Extrator", "Original", "Sem fundo", "Só fundo", "Oficial"], rows)
 
 
-def tab_fusao(out, tdir, fus, T):
+def tab_fusao(tdir, fus, T):
     f = fus.set_index("modelo")
     order = [f"individual/{e}" for e in EXTRACTORS] + list(FUSION)
     rows, csv = [], []
     for m in order:
         r = f.loc[m]
-        name = NAMES[m.split("/")[1]] if m.startswith("individual") else FUSION[m]
+        name = SHORT[m.split("/")[1]] if m.startswith("individual") else FUSION[m]
         t = None if m == "individual/dinov2_small" else T.get(T.table_, "fusao", m, "individual/dinov2_small")
-        delta = "—" if t is None else signed(t.delta_pp, 2)
-        p = "—" if t is None else pval(t.p_holm)
-        rows.append([name, pm(100 * r.f1_macro_media, 100 * r.f1_macro_desvio, 2), num(r.mae_media, 3),
-                     num(r.qwk_media, 3), delta, p])
+        rows.append([name, num(100 * r.f1_macro_media, 2), num(r.mae_media, 3), num(r.qwk_media, 3),
+                     "---" if t is None else signed(t.delta_pp, 2), "---" if t is None else pval(t.p_holm)])
         csv.append({"modelo": m, "f1": 100 * r.f1_macro_media, "f1_desvio": 100 * r.f1_macro_desvio,
                     "mae": r.mae_media, "qwk": r.qwk_media,
                     "delta_vs_dinov2": None if t is None else t.delta_pp, "p_holm": None if t is None else t.p_holm})
     pd.DataFrame(csv).to_csv(tdir / "tab_fusao.csv", index=False)
     tex_table(tdir / "tab_fusao.tex",
               "Modelos individuais (regressão logística) e fusões, grão sem fundo. $\\Delta$: diferença de "
-              "F1-macro para o melhor modelo individual (DINOv2-S), com p do teste t corrigido (Holm).",
-              "tab:fusao", "lccccc", ["Modelo", "F1-macro (\\%)", "MAE", "QWK", "$\\Delta$ (p.p.)", "p"], rows,
+              "F1-macro (p.p.) para o melhor individual (DINOv2-S); $p$ do teste $t$ corrigido com Holm.",
+              "tab:fusao", "lccccc", ["Modelo", "F1 (\\%)", "MAE", "QWK", "$\\Delta$", "$p$"], rows,
               groups=[len(EXTRACTORS)])
 
 
@@ -219,9 +223,10 @@ def robustness_frames(rob_sum, rob_split):
     return worst, clean, mean_split
 
 
-def tab_robustez(out, tdir, rob_sum, rob_split, T):
+def tab_robustez(tdir, rob_sum, rob_split):
     worst, clean, mean_split = robustness_frames(rob_sum, rob_split)
     mean_all = mean_split.groupby(["condicao", "modelo"]).mean()
+    short_cond = {"base": "Nenhuma", "normalizacao": "Normaliz.", "aumento": "Aumento"}
     csv, rows, groups = [], [], []
     for cond in CONDITIONS:
         for m in ["cor", "resnet50", "convnext_tiny", "dinov2_small", "votacao"]:
@@ -231,19 +236,19 @@ def tab_robustez(out, tdir, rob_sum, rob_split, T):
         if rows:
             groups.append(len(rows))
         for m in ["cor", "dinov2_small", "votacao"]:
-            rows.append([CONDITIONS[cond] if m == "cor" else "", NAMES[m], num(100 * clean[(cond, m)])]
+            rows.append([short_cond[cond] if m == "cor" else "", "Cor" if m == "cor" else NAMES[m],
+                         num(100 * clean[(cond, m)])]
                         + [num(100 * worst.loc[(cond, m), p]) for p in PERTURBATIONS]
                         + [num(100 * mean_all[(cond, m)])])
     pd.DataFrame(csv).to_csv(tdir / "tab_robustez.csv", index=False)
     tex_table(tdir / "tab_robustez.tex",
-              "F1-macro (\\%) com iluminação alterada só no teste: imagem limpa, pior nível de cada "
-              "perturbação e média das 12 perturbações. A tabela completa (5 modelos) está em tab\\_robustez.csv.",
-              "tab:robustez", "llccccc",
-              ["Treino", "Modelo", "Limpa"] + [f"Pior {p.lower()}" for p in PERTURBATIONS.values()] + ["Média"],
+              "F1-macro (\\%) com a iluminação alterada só no teste, para cada mitigação no treino: imagem "
+              "limpa, pior nível de exposição, temperatura de cor e gama, e média das 12 perturbações.",
+              "tab:robustez", "llccccc", ["Mitigação", "Modelo", "Limpa", "Exp.", "Temp.", "Gama", "Média"],
               rows, groups=groups)
 
 
-def tab_gradcam(out, tdir, gc):
+def tab_gradcam(tdir, gc):
     g = gc.set_index(["backbone", "versao"])
     rows, csv = [], []
     for b in EXTRACTORS[1:]:
@@ -254,20 +259,20 @@ def tab_gradcam(out, tdir, gc):
                     **{f"ponteiro_{v}": x for v, x in zip(VERSIONS, p)}})
     area = gc.area_fora.mean()
     pd.DataFrame(csv).to_csv(tdir / "tab_gradcam.csv", index=False)
+    head = ("& \\multicolumn{3}{c}{Energia fora do grão} & \\multicolumn{3}{c}{Pico no grão} \\\\\n"
+            "    \\cmidrule(lr){2-4} \\cmidrule(lr){5-7}\n"
+            "    Backbone & Orig. & Sem f. & Só f. & Orig. & Sem f. & Só f. \\\\")
     tex_table(tdir / "tab_gradcam.tex",
-              "Grad-CAM nos 1194 testes da 1ª repetição: fração da energia do mapa fora do grão e fração de "
-              f"imagens com o pico do mapa no grão (\\%; máscara dilatada em 15 px). Um mapa uniforme teria "
-              f"{num(area)}\\% da energia fora. No sem fundo, o fundo é branco constante e não contém "
-              "informação: o valor ali mede a energia que o método põe em regiões vazias.",
-              "tab:gradcam", "lcccccc",
-              " & \\multicolumn{3}{c}{Energia fora do grão} & \\multicolumn{3}{c}{Pico no grão} \\\\\n"
-              + " & ".join(["Backbone"] + list(VERSIONS.values()) * 2) + " \\\\", rows)
+              "Grad-CAM nas 1194 imagens (cada uma explicada por um modelo que não a viu): fração da energia "
+              "do mapa fora do grão e fração de imagens com o pico do mapa no grão, em \\% (máscara dilatada "
+              f"em 15~px). Orig.: original; Sem f.: sem fundo; Só f.: só fundo. Um mapa uniforme teria {num(area)}\\% da energia fora. No sem fundo, o fundo é "
+              "branco constante: a energia ali mede o quanto o método marca regiões sem informação.",
+              "tab:gradcam", "lcccccc", head, rows)
 
 
-def tab_metricas(out, tdir, cls, fus):
-    items = [("cor/original", "lr", "Cor do grão, LR"), ("dinov2_small/sem_fundo", "lr", "DINOv2-S, LR"),
-             ("cor/original", "ordinal", "Cor do grão, ordinal"),
-             ("dinov2_small/sem_fundo", "ordinal", "DINOv2-S, ordinal")]
+def tab_metricas(tdir, cls, fus):
+    items = [("cor/original", "lr", "Cor, LR"), ("dinov2_small/sem_fundo", "lr", "DINOv2-S, LR"),
+             ("cor/original", "ordinal", "Cor, ordinal"), ("dinov2_small/sem_fundo", "ordinal", "DINOv2-S, ordinal")]
     rows, csv = [], []
     for feat, c, name in items:
         r = cls[(cls.features == feat) & (cls.classificador == c)].iloc[0]
@@ -282,10 +287,9 @@ def tab_metricas(out, tdir, cls, fus):
         tex.append([name, num(100 * acc, 2), num(100 * f1, 2), num(mae, 3), num(qwk, 3), num(dist, 2)])
     pd.DataFrame(csv).to_csv(tdir / "tab_metricas.csv", index=False)
     tex_table(tdir / "tab_metricas.tex",
-              "As quatro métricas para alguns modelos (grão sem fundo, 15 splits). Distância média do erro = "
-              "MAE / (1 $-$ acurácia): quantos níveis de torra, em média, separa a classe prevista da real "
-              "quando o modelo erra (1 = só erra para o nível vizinho).",
-              "tab:metricas", "lccccc", ["Modelo", "Acurácia", "F1-macro", "MAE", "QWK", "Dist. do erro"], tex)
+              "As quatro métricas (grão sem fundo, 15 splits). Dist.: distância média do erro, "
+              "MAE/(1$-$acurácia), em níveis de torra; vale 1 quando todo erro é para o nível vizinho.",
+              "tab:metricas", "lccccc", ["Modelo", "Acur. (\\%)", "F1 (\\%)", "MAE", "QWK", "Dist."], tex)
 
 
 # ------------------------------------------------------------ números do texto
@@ -352,7 +356,7 @@ def numeros(out, tdir, cls, ofc, leak, short, fus, rob_sum, T, ratio):
         L += [f"- {r.grupo}: queda de {num(r.queda_f1_media)} ± {num(r.queda_f1_desvio)} p.p." for r in im.itertuples()]
         L.append("")
     text = "\n".join(L)
-    for a, b in [("$\\pm$", "±"), ("$-$", "−"), ("$<$", "<")]:          # LaTeX -> texto
+    for a, b in [("$\\pm$", "±"), ("$-$", "−"), ("$<$", "<"), ("---", "—")]:          # LaTeX -> texto
         text = text.replace(a, b)
     (tdir / "numeros.md").write_text(text, encoding="utf-8")
 
@@ -407,12 +411,12 @@ def main():
 
     # ---- tabelas
     tab_classificacao(tdir, cls)
-    tab_fundo(out, tdir, cls, ofc, short, T)
-    tab_fusao(out, tdir, fus, T)
-    tab_robustez(out, tdir, rob_sum, rob_split, T)
-    tab_metricas(out, tdir, cls, fus)
+    tab_fundo(tdir, cls, ofc, short, T)
+    tab_fusao(tdir, fus, T)
+    tab_robustez(tdir, rob_sum, rob_split)
+    tab_metricas(tdir, cls, fus)
     if gc_path.exists():
-        tab_gradcam(out, tdir, pd.read_csv(gc_path))
+        tab_gradcam(tdir, pd.read_csv(gc_path))
     numeros(out, tdir, cls, ofc, leak, short, fus, rob_sum, T, ratio)
 
     show = T.table_.copy()
