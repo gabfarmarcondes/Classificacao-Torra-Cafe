@@ -17,7 +17,7 @@ Pergunta de pesquisa: O que um classificador de nível de torra aprende a partir
 | 5 · Fusão (precoce e tardia) | `src/fusion.py` | pronto |
 | 6 · Robustez à iluminação e aumento de dados | `src/robustness.py` | pronto |
 | 7 · Métricas e estatística | — | a fazer |
-| 8 · t-SNE e Grad-CAM | — | a fazer |
+| 8 · t-SNE e interpretação (Grad-CAM, importância da cor) | `src/tsne.py`, `src/xai.py` | pronto |
 
 ## Estrutura
 
@@ -66,6 +66,8 @@ python -m src.same_bean
 python -m src.classify
 python -m src.fusion
 python -m src.robustness
+python -m src.tsne
+python -m src.xai
 ```
 
 Depois do `same_bean`, rode de novo `python -m src.audit` e `python -m src.shortcuts`: os pares do mesmo grão passam a ficar no mesmo grupo e os folds mudam. Se uma etapa muda, as que vêm depois precisam rodar de novo.
@@ -218,6 +220,36 @@ Modelos: LR em cada bloco (cor, ResNet50, ConvNeXt-T, DINOv2-S) e a votação.
 - `robustez_modelos.png`: F1 × intensidade, um painel por perturbação (condição `base`).
 - `robustez_mitigacao.png`: votação nas 3 condições.
 - `features/`: cache das features perturbadas (a avaliação pode ser refeita com `--overwrite` sem recalcular as features).
+
+### 8 · `outputs/tsne/` e `outputs/xai/`
+**t-SNE** (`src/tsne.py`): cada imagem vira um ponto num plano, e imagens que o extrator acha parecidas ficam perto. O t-SNE não usa os rótulos; as cores (nível de torra) são pintadas depois. Antes, cada espaço é padronizado e reduzido por PCA a 50 dimensões (se tiver mais).
+
+O t-SNE preserva vizinhanças, não distâncias: o tamanho dos grupos e a distância entre eles no plano não significam nada. Por isso, cada painel traz a **pureza 10-NN**, calculada no espaço original: a fração dos 10 vizinhos mais próximos de cada imagem que são da mesma classe (imagens do mesmo grupo da auditoria não contam como vizinhas; acaso ≈ 25%).
+
+- `tsne.png`: cor do grão e DINOv2-S nas versões original, sem fundo e só fundo. **Candidata a figura do artigo.**
+- `tsne_completo.png`: os 3 backbones nas 3 versões.
+- `resumo.csv`: pureza 10-NN de cada espaço; `coords/`: coordenadas (cache; `--overwrite` recalcula).
+
+**Grad-CAM** (`src/xai.py`, parte 1): mostra que região da imagem pesou na decisão. Para cada backbone e versão (original, sem fundo, só fundo), nos 5 folds da 1ª repetição do protocolo principal, a LR é treinada no treino do fold e as imagens de teste são explicadas: cada imagem é explicada uma vez, por um modelo que não a viu. Como a LR é linear, ela vira a última camada da rede, e o gradiente da nota da classe prevista chega ao mapa de ativação da última camada (ResNet50 e ConvNeXt-T: 7×7; DINOv2-S: 16×16 patches, na entrada do último bloco).
+
+Métricas por imagem, com a máscara do grão dilatada em 15 px (o mapa tem baixa resolução):
+
+| Métrica | O que mede |
+|---|---|
+| `energia_fora` | fração do mapa que cai fora do grão |
+| `area_fora` | fração da imagem fora do grão: é a `energia_fora` de um mapa uniforme (referência) |
+| `ponteiro_no_grao` | o ponto máximo do mapa cai no grão? (*pointing game*) |
+
+A versão só fundo entra como referência: ali o modelo só tem o fundo para usar. O script confere que as features da passagem com gradiente são iguais às da etapa 3 e que a classe prevista é a mesma da LR do sklearn.
+
+- `gradcam_resumo.csv`: médias por backbone e versão. **Vai para o artigo.**
+- `gradcam_por_imagem.csv`: as métricas de cada imagem.
+- `gradcam_<versão>.png`: uma imagem por classe (sorteada), com o mapa dos 3 backbones e o contorno do grão.
+- `mapas/`: mapas em baixa resolução (cache; `--overwrite` recalcula).
+
+**Importância das features de cor** (`src/xai.py`, parte 2): nos 15 splits, queda do F1-macro no teste quando um grupo de features de cor é embaralhado entre as imagens (importância por permutação, 10 repetições). Grupos: L* (claridade), a* (verde–vermelho), b* (azul–amarelo) e croma. Features correlacionadas dividem a importância entre si.
+
+- `importancia_cor.csv`: queda média ± desvio por grupo.
 
 ## Resultados até a etapa 2 (dataset completo)
 
