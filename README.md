@@ -4,6 +4,50 @@ Repositório para o artigo do Computer on the Beach com o *Coffee Bean Dataset R
 
 Pergunta de pesquisa: O que um classificador de nível de torra aprende a partir de imagens de grãos de café: as características do grão ou pistas externas a ele, como o fundo da foto, o formato e a origem do café?
 
+## Resultados
+
+**Resposta curta:** o classificador aprende a cor do grão, sobretudo o eixo b\* (azul–amarelo), e não o fundo. O que engana é a avaliação: no split oficial do Kaggle, o teste é cópia do treino.
+
+Valores em F1-macro (%), média dos 15 splits do protocolo principal (3 × 5 `StratifiedGroupKFold`, com cópias e o mesmo grão sempre do mesmo lado). Comparações pelo t pareado corrigido com ajuste de Holm. Com as classes balanceadas, acurácia e F1 diferem no máximo 0,85 p.p.
+
+**O split oficial infla os resultados.** As 400 imagens do teste oficial têm cópia exata no treino; sem as cópias, restam 1.194 imagens únicas. No split oficial, a Random Forest chega a 100% em todas as 14 combinações de features, inclusive com só o fundo.
+
+**O fundo carrega sinal, mas o modelo não depende dele** (LR; acaso = 25%):
+
+| Extrator | Original | Sem fundo | Só fundo | Só fundo, split oficial |
+|---|---|---|---|---|
+| Atributos manuais (16 de cor / 6 do fundo) | — | 99,1 | 59,9 | — |
+| ResNet50 | 97,2 | 96,1 | 66,0 | 99,7 |
+| ConvNeXt-T | 99,3 | 99,1 | 72,2 | 87,2 |
+| DINOv2-S | 99,5 | 99,3 | 71,8 | 91,7 |
+
+Tirar o fundo não muda o resultado de forma significativa (p de Holm ≥ 0,46). A forma sozinha também carrega sinal: 48,7% com 4 classes e 64,8% a 70,5% em pares de classes (acaso = 50%).
+
+**A cor do grão iguala os backbones, mas é frágil à luz** (LR, sem fundo; pior caso = nível mais forte de exposição, temperatura de cor ou gama, treinando com imagens limpas):
+
+| Modelo | Imagem limpa | Pior caso | Pior caso, com aumento de dados |
+|---|---|---|---|
+| Cor do grão (16 atributos Lab) | 99,1 | 37,4 | 95,8 |
+| ResNet50 | 96,1 | 85,5 | 93,3 |
+| ConvNeXt-T | 99,1 | 92,6 | 97,8 |
+| DINOv2-S | 99,3 | 89,9 | 98,2 |
+| Votação (os 4 acima) | 99,8 | 92,4 | 99,5 |
+
+- Com imagem limpa, a cor empata com o DINOv2-S (p de Holm = 1,0). A votação ganha +0,47 p.p. sobre o DINOv2-S, mas sem significância (p de Holm = 0,675).
+- A regressão logística supera kNN, RF e o modelo ordinal nos backbones (p de Holm ≤ 0,036).
+- A temperatura de cor é o que mais derruba a cor do grão. O aumento de dados (2 cópias perturbadas de cada imagem de treino) e a normalização pelo fundo melhoram todos os modelos de forma significativa. Com aumento, a votação supera cada modelo individual sob perturbação (+0,81 a +4,40 p.p.; p de Holm ≤ 0,031).
+
+**Onde o modelo olha:**
+- **Importância por permutação** da cor (queda do F1 ao embaralhar o grupo): b\* 46,4 p.p., a\* 19,3, L\* 9,4, croma 3,6.
+- **t-SNE** (pureza 10-NN; acaso ≈ 25%): cor 97,8%; DINOv2-S 95,1% na original, 91,8% sem fundo e 52,7% só com o fundo.
+- **Grad-CAM** na imagem original: o pico do mapa cai no grão em 89% a 97% das imagens, e a energia fora do grão (18% a 44%) fica abaixo dos 64% de um mapa uniforme. A exceção é a ResNet50 sem fundo: o pico cai no grão em só 47,6% das imagens, indo para a borda da imagem.
+
+**Outras checagens:**
+- 105 pares do mesmo grão fotografado de novo (195 imagens), agrupados nos folds. O vazamento que eles causariam é desprezível: −0,60 a +0,50 p.p.
+- O modelo ordinal só erra para o nível vizinho (distância média do erro = 1,00), mas tem F1 menor: 87,3% com a cor e 93,9% com o DINOv2-S. A LR também erra quase só para o vizinho (1,08).
+
+Os números completos saem em `outputs/tables/` ao rodar o pipeline: `numeros.md` traz cada valor com o arquivo de origem e `tab_*.csv` traz as tabelas.
+
 ## Estado
 
 | Etapa | Script | Status |
@@ -285,20 +329,3 @@ A versão só fundo entra como referência: ali o modelo só tem o fundo para us
 **Importância das features de cor** (`src/xai.py`, parte 2): nos 15 splits, queda do F1-macro no teste quando um grupo de features de cor é embaralhado entre as imagens (importância por permutação, 10 repetições). Grupos: L* (claridade), a* (verde–vermelho), b* (azul–amarelo) e croma. Features correlacionadas dividem a importância entre si.
 
 - `importancia_cor.csv`: queda média ± desvio por grupo.
-
-## Resultados até a etapa 2 (dataset completo)
-
-**Auditoria:** as 400 imagens do teste oficial são cópias exatas de imagens do treino. Ao todo há 406 cópias exatas; restam 1.194 imagens únicas (Green 299, Light 300, Medium 300, Dark 295). Há também 2 pares da mesma foto com mudança mínima (RMSE 3,0 e 6,9).
-
-**Atalhos** (regressão logística, média ± desvio da acurácia nos 15 splits):
-
-| Teste | Acurácia | Acaso |
-|---|---|---|
-| Só fundo (original) | 60,4% ± 3,1 | 25% |
-| Só fundo (normalizado) | 53,9% ± 2,6 | 25% |
-| Só forma | 49,0% ± 2,7 | 25% |
-| Cor do grão (original) | 98,9% ± 0,7 | 25% |
-| Cor do grão (normalizada) | 99,0% ± 0,5 | 25% |
-| Forma: Green × Light (mesma origem) | 70,9% ± 4,7 | 50% |
-| Forma: Light × Medium (origens diferentes) | 69,6% ± 4,0 | 50% |
-| Forma: Medium × Dark (origens diferentes) | 63,6% ± 3,0 | 50% |
